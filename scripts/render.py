@@ -9,8 +9,10 @@ from prepare import ff, probe, save
 
 FPS = 25
 RATE = 48000
-GOLD = "#ffdc78"
-WHITE = "#fffaf1"
+DEFAULT_VOICES = {"ru": "Milena", "en": "Samantha"}
+COBALT = "#1534c3"
+PAPER = "#f7f7f5"
+FONT = Path(__file__).resolve().parents[1] / "fonts" / "MartianGrotesk-VF.ttf"
 
 
 def tag(obj):
@@ -25,6 +27,10 @@ def load(script):
         return str(src)
 
     doc = json.loads(script.read_text(encoding="utf-8-sig"))
+    language = doc.setdefault("language", "ru")
+    if language not in DEFAULT_VOICES:
+        raise ValueError("Plan language must be 'ru' or 'en'")
+    doc.setdefault("voice", DEFAULT_VOICES[language])
     for k, item in doc["sources"].items():
         doc["sources"][k] = local(item)
     for line in doc.get("narration", []):
@@ -52,6 +58,10 @@ def duration(scene):
 def caption_font(path, bold, size):
     if path:
         return ImageFont.truetype(path, size)
+    if FONT.is_file():
+        face = ImageFont.truetype(str(FONT), size)
+        face.set_variation_by_axes([550 if bold else 440, 94])
+        return face
     candidates = [
         "/Library/Fonts/SF-Pro-Display-" + ("Bold" if bold else "Medium") + ".otf",
         "/System/Library/Fonts/Supplemental/Arial" + (" Bold" if bold else "") + ".ttf",
@@ -65,7 +75,18 @@ def caption_font(path, bold, size):
             return ImageFont.truetype(name, size)
         except OSError:
             continue
-    raise ValueError("Set bold and regular to local Cyrillic font files in the plan")
+    raise ValueError("Set bold and regular to local fonts that support the caption language")
+
+
+def scene_badge(scene, language):
+    if "freeze" in scene:
+        return "FREEZE FRAME" if language == "en" else "СТОП-КАДР"
+    if scene.get("speed", 1) != 1:
+        speed = str(scene["speed"])
+        if language == "en":
+            return "REPLAY   × " + speed
+        return "ПОВТОР   × " + speed.replace(".", ",")
+    return scene.get("badge", "")
 
 
 def make_graphic(scene, doc, path):
@@ -78,84 +99,86 @@ def make_graphic(scene, doc, path):
         return caption_font(doc.get("bold" if bold else "regular"), bold, max(1, round(n * ratio)))
 
     im = Image.new("RGBA", (W, H))
+    badge = scene_badge(scene, doc["language"])
     if scene.get("title") or scene.get("kicker"):
         big = scene.get("hero")
         n = scene.get("fontSize", (76 if portrait else 78) if big else (45 if portrait else 48))
         title = scene.get("title", "")
         lines = title.splitlines()
-        while n >= 22 and max([font(n).getlength(s) for s in lines] or [0]) > W - 2 * pad:
+        bold = not scene.get("light")
+        while n >= 22 and max([font(n, bold).getlength(s) for s in lines] or [0]) > W - 2 * pad:
             n -= 1
         if n < 22:
             raise ValueError(title)
         lh = round(n * 1.1 * ratio)
-        top = H - round((106 if portrait else 56) * ratio) - lh * len(lines)
-        ytop = top - round(50 * ratio)
-        start = max(0, ytop - round(118 * ratio))
-        grad = Image.new("RGBA", (1, H - start))
-        grad.putdata(
-            [(7, 14, 18, round(227 * (1 - (1 - i / (H - start)) ** 2))) for i in range(H - start)]
-        )
-        if scene.get("above"):
-            im.alpha_composite(
-                grad.resize((W, H - start)).transpose(Image.Transpose.FLIP_TOP_BOTTOM), (0, 0)
-            )
-            ytop = round(
-                114 * ratio if "freeze" in scene or scene.get("speed", 1) != 1 else 62 * ratio
-            )
-            top = ytop + round(44 * ratio)
-        else:
-            im.alpha_composite(grad.resize((W, H - start)), (0, start))
+        above = scene.get("above")
+        kicker = scene.get("kicker", "")
+        header = round((70 if big or kicker else 0) * ratio)
+        edge = round((94 if portrait else 51) * ratio)
+        if above and badge:
+            edge = max(edge, round(114 * ratio))
+        height = edge + header + lh * len(lines)
+        if height > H - pad:
+            raise ValueError("Too many lines for this shot")
+        ytop = edge if above else H - height
+        top = ytop + header
         d = ImageDraw.Draw(im)
-        if scene.get("kicker"):
-            label = scene["kicker"].upper()
-            nlab = 22 if portrait else 21
-            while font(nlab).getlength(label) > W - 2 * pad - 55 * ratio and nlab > 15:
+        if big:
+            # Solid chapter band. Keep the subject outside it when choosing the shot.
+            depth = height + pad
+            d.rectangle((0, 0 if above else H - depth, W, depth if above else H), fill=COBALT)
+            if not kicker:
+                kicker = "Body language" if doc["language"] == "en" else "Язык тела"
+        else:
+            depth = min(H, height + round(155 * ratio))
+            grad = Image.new("RGBA", (1, depth))
+            grad.putdata([(8, 12, 22, round(235 * (1 - (1 - i / depth) ** 2))) for i in range(depth)])
+            overlay = grad.resize((W, depth))
+            if above:
+                overlay = overlay.transpose(Image.Transpose.FLIP_TOP_BOTTOM)
+            im.alpha_composite(overlay, (0, 0 if above else H - depth))
+        if kicker:
+            nlab = 23 if portrait else 21
+            while nlab >= 15 and font(nlab, False).getlength(kicker) > W - 2 * pad:
                 nlab -= 1
-            if font(nlab).getlength(label) > W - 2 * pad - 55 * ratio:
-                raise ValueError(label)
-            d.line(
-                (pad, ytop + 13 * ratio, pad + 35 * ratio, ytop + 13 * ratio),
-                GOLD,
-                width=max(2, round(4 * ratio)),
-            )
-            d.text(
-                (pad + 48 * ratio, ytop + 13 * ratio),
-                label,
-                font=font(nlab),
-                anchor="lm",
-                fill=GOLD,
-            )
+            if nlab < 15:
+                raise ValueError(kicker)
+            d.text((pad, ytop + 13 * ratio), kicker, font=font(nlab, False), anchor="lm", fill=PAPER)
+            y = ytop + 43 * ratio
+            d.line((pad, y, W - pad, y), PAPER, width=max(1, round(1.5 * ratio)))
         for i, s in enumerate(lines):
             d.text(
                 (pad, top + i * lh),
                 s,
-                font=font(n, not scene.get("light")),
-                fill=WHITE,
+                font=font(n, bold),
+                fill=PAPER,
                 anchor="lt",
             )
     d = ImageDraw.Draw(im)
-    badge = scene.get("badge", "")
-    if "freeze" in scene:
-        badge = "СТОП-КАДР"
-    elif scene.get("speed", 1) != 1:
-        badge = ("ПОВТОР   × " + str(scene["speed"])).replace(".", ",")
     if badge:
-        ft = font(19)
+        ft = font(21)
         w = ft.getlength(badge)
-        d.rounded_rectangle(
+        if w + 35 * ratio > W - 2 * pad:
+            raise ValueError(badge)
+        inverse = scene.get("hero") and scene.get("above")
+        d.rectangle(
             (pad, pad, pad + w + 35 * ratio, pad + 43 * ratio),
-            radius=21 * ratio,
-            fill=(10, 18, 23, 190),
+            fill=PAPER if inverse else COBALT,
         )
-        d.text((pad + 17 * ratio, pad + 21 * ratio), badge, font=ft, anchor="lm", fill=GOLD)
+        d.text((pad + 17 * ratio, pad + 21 * ratio), badge, font=ft, anchor="lm",
+               fill=COBALT if inverse else PAPER)
     for x, y, r in scene.get("marks", []):
         if not (0 <= x <= 1 and 0 <= y <= 1 and 0 < r < 1):
             raise ValueError(scene)
         x *= W
         y *= H
         r *= min(W, H)
-        for width, color in ((7, (0, 0, 0, 100)), (4, GOLD)):
-            d.ellipse((x - r, y - r, x + r, y + r), outline=color, width=round(width * ratio))
+        for width, color in ((6, (8, 12, 22, 185)), (4, PAPER)):
+            d.ellipse((x - r, y - r, x + r, y + r), outline=color, width=max(1, round(width * ratio)))
+        for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+            tick = min(8 * ratio, r / 4)
+            points = [(x + dx * (r + offset), y + dy * (r + offset)) for offset in (-tick, tick)]
+            d.line(points, fill=PAPER, width=max(1, round(2 * ratio)))
     im.save(path)
 
 
@@ -180,6 +203,7 @@ def frames(doc, cache):
                 Path(src).stat().st_mtime_ns,
                 W,
                 H,
+                doc["language"],
                 doc.get("bold"),
                 doc.get("regular"),
                 Path(__file__).stat().st_mtime_ns,
@@ -278,7 +302,7 @@ def voicefile(cache, line, doc):
     if "audio" in line:
         return Path(line["audio"])
     return cache / (
-        tag([line["text"], doc.get("voice", "Milena"), doc.get("rate", 172)]) + ".aiff"
+        tag([line["text"], doc["voice"], doc.get("rate", 172)]) + ".aiff"
     )
 
 
@@ -296,7 +320,7 @@ def make_voice(doc, cache):
             [
                 "say",
                 "-v",
-                doc.get("voice", "Milena"),
+                doc["voice"],
                 "-r",
                 str(doc.get("rate", 172)),
                 "-o",

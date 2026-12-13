@@ -1,0 +1,4 @@
+interface:
+  display_name: "Pet Body Language"
+  short_description: "Make a pet film in Codex with Video Understanding"
+  default_prompt: "Use $pet-body-language to make a short film in English from my pet’s videos. Show me what I might miss, explain what the evidence supports and give me a short introduction for viewers."

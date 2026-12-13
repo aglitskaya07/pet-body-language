@@ -1,4 +1,4 @@
 interface:
   display_name: "Как разговаривает питомец"
-  short_description: "Фильм о микрожестах питомца и объяснение границ метода"
+  short_description: "Фильм о питомце в Codex с Video Understanding"
   default_prompt: "Используй $pet-body-language для разбора видео моего питомца. Собери фильм, объясни метод и подскажи, как представить его зрителям."

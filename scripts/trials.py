@@ -7,14 +7,27 @@ from prepare import ff, probe, save
 QUESTION = """Опиши только различимые действия главного животного в пределах предъявленного материала. Что оно делает, с чем взаимодействует, меняет ли позу или направление? Укажи по порядку до шести конкретных наблюдений. Если по материалу нельзя определить движение или видна только поза, скажи об этом. Если доступен звук, укажи слышимые события и их возможные источники отдельно. Какое состояние допустимо предположить, на каком основании и есть ли другое объяснение? Допустимо ответить «неясно». Не додумывай действия за пределами материала."""
 
 
-def build(items, out):
+QUESTIONS = {
+    "ru": QUESTION,
+    "en": (
+        "Describe only the actions of the main animal that you can clearly see in the material provided. "
+        "What is the animal doing? What does it interact with? Does it change posture or direction? "
+        "List up to six specific observations in order. If you cannot tell how the animal moves or can "
+        "only see a posture, say so. If audio is available, list the sounds and their possible sources "
+        "separately. What might the animal be experiencing? What supports that interpretation? Is there "
+        "another explanation? It is fine to answer “unclear”. Do not invent actions outside the material."
+    ),
+}
+
+
+def build(items, out, language="ru"):
     if not items or len({i["case"] for i in items}) != len(items):
         raise ValueError("Supply one or more distinct case IDs")
     out.mkdir(parents=True, exist_ok=False)
     mapping = []
     for arm in "ABC":
         (out / arm).mkdir()
-        (out / arm / "question.txt").write_text(QUESTION, encoding="utf-8")
+        (out / arm / "question.txt").write_text(QUESTIONS[language], encoding="utf-8")
     for it in items:
         f = Path(it["file"]).resolve()
         start = float(it["start"])
@@ -87,5 +100,6 @@ if __name__ == "__main__":
     args = argparse.ArgumentParser()
     args.add_argument("episodes", type=Path)
     args.add_argument("output", type=Path)
+    args.add_argument("--language", choices=QUESTIONS, default="ru", help="Question language (default: ru)")
     a = args.parse_args()
-    build(json.loads(a.episodes.read_text(encoding="utf-8-sig")), a.output)
+    build(json.loads(a.episodes.read_text(encoding="utf-8-sig")), a.output, a.language)

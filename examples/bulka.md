@@ -1,6 +1,6 @@
 # Что можно заметить на видео с Булкой
 
-[Скачать фильм «Булка под микроскопом»](https://github.com/aglitskaya07/pet-body-language/releases/download/v1.0.0/bulka.mp4) (MP4, 2:30, 115 МБ). Время ниже указано от начала фильма.
+[Скачать фильм «Булка под микроскопом»](https://github.com/aglitskaya07/pet-body-language/releases/download/v1.1.0/bulka.mp4) (MP4, 2:30, 98 МБ). Время ниже указано от начала фильма.
 
 ## 01:23. Хвост виляет. А лапы?
 

@@ -14,6 +14,19 @@ SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 
 
 def smoke(tmp):
+    sys.path.insert(0, str(SCRIPTS))
+    import render
+
+    assert render.caption_font(None, True, 36).getname()[0].startswith("Martian Grotesk")
+    for language, title in (("ru", "Ушная раковина"), ("en", "Watch the ears")):
+        cover = tmp / f"cover-{language}.png"
+        render.make_graphic({"hero": True, "above": True, "title": title},
+                            {"size": [720, 1280], "language": language}, cover)
+        with Image.open(cover) as image:
+            assert image.getpixel((12, 16)) == (21, 52, 195, 255)
+            assert image.getpixel((360, 640))[3] == 0
+            assert image.crop((47, 150, 673, 260)).getchannel("R").getextrema()[1] > 220
+
     def run(*cmd):
         return subprocess.check_output(cmd, cwd=tmp)
 
@@ -45,14 +58,19 @@ def smoke(tmp):
     assert duplicate["status"] == "duplicate" and duplicate["duplicate_of"] == first["id"]
     assert len(list((tmp / "proxy").glob("*.mp4"))) == 1
     proxy = "proxy/" + first["proxy"]
-    save("plan.json", {
+    plan = {
         "title": "Проверка", "size": [320, 180], "sources": {"a": proxy},
         "scenes": [
             {"src": "a", "start": 0, "end": 1, "title": "В движении"},
             {"src": "a", "start": 0.2, "end": 0.6, "speed": 0.5},
             {"src": "a", "start": 0.4, "freeze": 0.6, "marks": [[0.5, 0.5, 0.1]]},
         ],
-    })
+    }
+    save("plan.json", plan)
+    ru = render.load(tmp / "plan.json")
+    assert ru["language"] == "ru" and ru["voice"] == "Milena"
+    assert render.scene_badge(ru["scenes"][1], "ru") == "ПОВТОР   × 0,5"
+    assert render.scene_badge(ru["scenes"][2], "ru") == "СТОП-КАДР"
     script("render", "plan.json", "film.mp4")
     video, audio = streams("film.mp4")
     assert video["codec_name"] == "h264" and int(video["nb_frames"]) == 60
@@ -65,8 +83,30 @@ def smoke(tmp):
         with Image.open(png) as marks:
             assert marks.getchannel("A").getbbox(), "Missing titles or replay labels"
 
+    # Reuse the same work directory to catch stale overlays after a language switch.
+    run("ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=frequency=880:duration=0.3", "tone.wav")
+    plan.update(language="en", title="Test", narration=[{"at": 1, "audio": "tone.wav"}])
+    plan["scenes"][0]["title"] = "In motion"
+    save("en.json", plan)
+    en = render.load(tmp / "en.json")
+    assert en["voice"] == "Samantha"
+    assert render.scene_badge(en["scenes"][1], "en") == "REPLAY   × 0.5"
+    assert render.scene_badge(en["scenes"][2], "en") == "FREEZE FRAME"
+    assert render.scene_badge({"badge": "Custom"}, "en") == "Custom"
+    script("render", "en.json", "film.mp4", "--stage", "video")
+    new_overlays = set((tmp / "film.work").glob("*.png")) - set(overlays)
+    assert len(new_overlays) == 3
+    assert not {p.read_bytes() for p in new_overlays}.intersection(p.read_bytes() for p in overlays)
+    script("render", "en.json", "english.mp4")
+    en_video, en_audio = streams("english.mp4")
+    assert int(en_video["nb_frames"]) == 60 and en_audio["codec_name"] == "aac"
+
     save("episodes.json", [{"case": "Q1", "file": proxy, "start": 0, "end": 1}])
     script("trials", "episodes.json", "blind")
+    script("trials", "episodes.json", "blind-en", "--language", "en")
+    for folder_name, first_word in [("blind", "Опиши"), ("blind-en", "Describe")]:
+        prompts = {(tmp / folder_name / arm / "question.txt").read_text(encoding="utf-8") for arm in "ABC"}
+        assert len(prompts) == 1 and prompts.pop().startswith(first_word)
     blind = tmp / "blind"
     case, = json.loads((blind / "key.json").read_text(encoding="utf-8"))
     assert case["center_seconds"] == 0.5
@@ -95,4 +135,4 @@ def smoke(tmp):
 if __name__ == "__main__":
     with TemporaryDirectory() as working_dir:
         smoke(Path(working_dir))
-    print("OK: prepare, deduplicate, render, trials, score")
+    print("OK: prepare, deduplicate, render (ru/en), trials (ru/en), score")
